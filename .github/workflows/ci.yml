@@ -64,7 +64,7 @@ jobs:
             --file=src/main/resources/db/schema.sql
 
       - name: Run tests and package
-        run: mvn --batch-mode --no-transfer-progress verify
+        run: mvn --batch-mode --no-transfer-progress -U verify
 
       - name: Upload application artifact
         if: success()
