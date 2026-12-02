@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "node .github/hooks/deny-guard.js",
+        "cwd": ".",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

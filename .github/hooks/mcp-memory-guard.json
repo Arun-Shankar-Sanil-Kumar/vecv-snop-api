@@ -1,0 +1,9 @@
+{
+  "matcher": {
+    "toolName": "*"
+  },
+  "hook": {
+    "type": "preToolUse",
+    "script": "node .github/hooks/mcp-memory-guard.js"
+  }
+}

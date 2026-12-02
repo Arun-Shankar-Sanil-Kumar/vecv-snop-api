@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: vecv-snop-api
+  datasource:
+#    url: jdbc:postgresql://${DB_HOST:10.100.240.34}:${DB_PORT:8000}/${DB_NAME:postgres_qa postgres_Temp postgres_Dev_Temp 270126}
+    url: jdbc:postgresql://${DB_HOST:10.100.240.34}:${DB_PORT:8000}/${DB_NAME:postgres_Temp}?currentSchema=snop
+    username: ${DB_USER:user}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: snop
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+      data-locations: classpath:db/seed-data.sql,classpath:db/seed-workflow.sql,classpath:db/workbook-data.sql,classpath:db/auth-seed.sql
+  jackson:
+    default-property-inclusion: non_null
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+app:
+  auth:
+    dealer-header: X-Dealer-Id
+    jwt-secret: ${JWT_SECRET:dmVjdi1zbm9wLWRlbW8tc2lnbmluZy1rZXktMzItYnl0ZXMhIQ==}
+    # lifetime of tokens issued by POST /login; backend-only, never client-settable
+    token-ttl-minutes: 10
+  asm:
+    tolerance-pct: ${ASM_TOLERANCE_PCT:10}

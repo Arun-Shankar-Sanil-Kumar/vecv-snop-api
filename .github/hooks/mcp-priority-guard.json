@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "node .github/hooks/mcp-priority-guard.js",
+        "matcher": "read|search|edit",
+        "cwd": ".",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

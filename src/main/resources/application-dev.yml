@@ -1,0 +1,7 @@
+spring:
+  sql:
+    init:
+      # dev profile: seed + workflow seed + workbook data so the write endpoints
+      # (add line / save cell / batch / submit) are
+      # usable. Start with: --spring.profiles.active=dev
+      data-locations: classpath:db/seed-data.sql,classpath:db/seed-workflow.sql,classpath:db/workbook-data.sql,classpath:db/auth-seed.sql

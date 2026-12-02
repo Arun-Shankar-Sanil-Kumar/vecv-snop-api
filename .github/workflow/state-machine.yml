@@ -1,0 +1,168 @@
+# Workflow State Machine
+#
+# Valid transitions between agents. Every entry below corresponds to a literal
+# HANDOFF line declared in an agent's "Return contract" section — the agent
+# files in .github/agents/ are the source of truth, this file mirrors them.
+#
+# Handoff format (enforced by prompt only — no hook validates it):
+#   HANDOFF: status=<STATUS> next=<AGENT> reason="<WHY>"
+
+# ---------------------------------------------------------------------------
+# Implemented agents — a definition file exists in .github/agents/
+# ---------------------------------------------------------------------------
+
+transitions:
+
+  # --- architect ----------------------------------------------------------
+  - from: architect
+    to: coder
+    status: READY
+    condition: TASK-NNN written & de-duped
+  - from: architect
+    to: researcher
+    status: NEEDS-RESEARCH
+    condition: A fact the plan depends on is missing from notes/
+  - from: architect
+    to: human
+    status: DUPLICATE
+    condition: An open TASK already owns this work
+  - from: architect
+    to: human
+    status: WRONG-PRIORITY
+    condition: A different open TASK must be dispatched first
+  - from: architect
+    to: human
+    status: BLOCKED
+    condition: Requirement gap the architect cannot close
+
+  # --- researcher ---------------------------------------------------------
+  # NOTE: researcher.md declares no "Return contract" section. This transition
+  # is implied by the workflow but is NOT stated in the agent file.
+  - from: researcher
+    to: architect
+    status: RESEARCH-DONE
+    condition: Canonical note written to notes/research/<slug>.md
+    declared_in_agent_file: false
+
+  # --- coder --------------------------------------------------------------
+  - from: coder
+    to: reviewer
+    status: DONE
+    condition: red->green evidence, no runtime verification needed
+  - from: coder
+    to: debugger
+    status: DONE-NEEDS-VERIFY
+    condition: Implementation complete but needs a live/container run
+  - from: coder
+    to: debugger
+    status: BLOCKED-BUG
+    condition: Runtime failure the coder cannot diagnose
+  - from: coder
+    to: architect
+    status: BLOCKED-DESIGN
+    condition: Cannot build without violating the plan's integration contract
+
+  # --- debugger -----------------------------------------------------------
+  # Mode A (entered via DONE-NEEDS-VERIFY) - debugger acts as verifier:
+  - from: debugger
+    to: reviewer
+    status: VERIFY-PASS
+    condition: Live run passed; ledger written
+  - from: debugger
+    to: coder
+    status: VERIFY-FAIL-MECH
+    condition: Live run failed on a mechanical/environment defect
+  - from: debugger
+    to: architect
+    status: VERIFY-FAIL-DESIGN
+    condition: Live run failed on a design-coherence/completeness fault
+  # Mode B (entered via BLOCKED-BUG) - debugger acts as investigator:
+  - from: debugger
+    to: coder
+    status: ROOTCAUSE-READY
+    condition: Root cause located at file:line with a minimal fix
+  - from: debugger
+    to: human
+    status: STUCK
+    condition: No root cause after 3 investigation rounds
+
+  # --- reviewer -----------------------------------------------------------
+  - from: reviewer
+    to: none
+    status: PASS
+    condition: Every required item complete or evidence-backed DEVIATED, no P0/P1
+  - from: reviewer
+    to: coder
+    status: FAIL-MECH
+    condition: Omitted item, P0/P1, mutation, drift, or craft-rule violation
+  - from: reviewer
+    to: architect
+    status: FAIL-DESIGN
+    condition: Built as planned and the ask still cannot be met
+
+# ---------------------------------------------------------------------------
+# Declared in docs but NOT implemented — no file in .github/agents/.
+# These transitions describe intent only. Nothing can execute them today;
+# the pipeline must currently be driven by invoking agents manually.
+# See .github/hooks/README.md for why the enforcement half is also partial.
+# ---------------------------------------------------------------------------
+
+planned_transitions:
+  - from: user
+    to: prompt-builder
+    status: INTAKE
+    condition: Raw user request received
+    blocked_by: prompt-builder agent file missing
+  - from: prompt-builder
+    to: orchestrator
+    status: BUILT
+    condition: Context-enriched dispatch prompt ready
+    blocked_by: prompt-builder + orchestrator agent files missing
+  - from: orchestrator
+    to: architect
+    status: PLAN
+    condition: New task requires design
+    blocked_by: orchestrator agent file missing
+  - from: coder
+    to: reflector
+    status: REGRESSION
+    condition: Change broke an existing feature
+    blocked_by: reflector agent file missing
+  - from: reflector
+    to: architect
+    status: REFLECTED
+    condition: Miss recorded in notes/memory/reflections/; plan needs update
+    blocked_by: reflector agent file missing
+  - from: any
+    to: git-guardian
+    status: COMMIT
+    condition: Change needs staging/committing
+    blocked_by: git-guardian agent file missing
+  - from: git-guardian
+    to: orchestrator
+    status: COMMITTED
+    condition: Git hygiene verified
+    blocked_by: git-guardian agent file missing
+
+# ---------------------------------------------------------------------------
+
+terminal_states:
+  - status: PASS        # reviewer only — the sole successful exit
+    next: none
+  - status: DUPLICATE   # architect -> human
+  - status: WRONG-PRIORITY
+  - status: BLOCKED
+  - status: STUCK       # debugger -> human
+
+global_rules:
+  - Every handoff must use the format HANDOFF:status=... next=... reason="..."
+  - Only the reviewer can end a task successfully. VERIFY-PASS is not approval;
+    it means "it genuinely runs" and still routes to the reviewer for a verdict.
+  - Only the coder writes product source. ROOTCAUSE-READY, VERIFY-FAIL-MECH and
+    FAIL-MECH all route back to the coder for that reason.
+  - Only the architect writes plan/tasks/*. The coder may change nothing in a
+    TASK file except `status:` and the step checklist. Every *-DESIGN status
+    routes to the architect because no other role can edit the plan.
+  - A design fault is never patched in place. It goes back to the architect so
+    it becomes a reflection that constrains all future plans.
+  - No hook validates any of the above; enforcement is by agent prompt only.

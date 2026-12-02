@@ -1,0 +1,773 @@
+{
+  "info": {
+    "name": "VECVplan Dealer Indent API",
+    "description": "Dealer-facing APIs required by the VECVplan indent workbook, Add FERT flow, and Review & submit dialog. Covers every endpoint exposed by IndentLineController, DealerCycleController, SubmissionController, IdentityController and LoginController. Run 'Log in (get bearer token)' first — its test script stores the fresh token in the bearerToken collection variable.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{bearerToken}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "bearerToken", "value": "eyJhbGciOiJIUzI1NiJ9.replace-me" },
+    { "key": "username", "value": "U-D-GG" },
+    { "key": "password", "value": "Demo@222" },
+    { "key": "dealerId", "value": "D-DLR-SHARMA" },
+    { "key": "cycleId", "value": "RUN-AUG-DOM" },
+    { "key": "lineId", "value": "line-PRO2116-TIP" },
+    { "key": "periodId", "value": "2026-M08-PW1" },
+    { "key": "productMemberId", "value": "P-FERT-BUS1", "description": "Overwritten by 'List addable FERT options' with the first currently addable product." },
+    { "key": "taskId", "value": "TK-D-SHARMA" },
+    { "key": "expectedVersion", "value": "0", "description": "Optimistic-lock version. Must be 0 to create a cell that does not exist yet." },
+    { "key": "idempotencyKey", "value": "11111111-1111-1111-1111-111111111111" },
+    { "key": "asmUsername", "value": "U-C-CSMN" },
+    { "key": "asmPassword", "value": "Demo@555" },
+    { "key": "asmBearerToken", "value": "replace-with-asm-token" },
+    { "key": "asmCycleId", "value": "RUN-AUG-DOM" },
+    { "key": "asmVertical", "value": "HD" },
+    { "key": "asmFertCode", "value": "P-FERT-80601107" },
+    { "key": "asmPeriod", "value": "W1" },
+    { "key": "asmValue", "value": "42" },
+    { "key": "asmEtag", "value": "\"v0\"" }
+  ],
+  "item": [
+    {
+      "name": "Identity",
+      "item": [
+        {
+          "name": "Log in (get bearer token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns a short-lived token', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('token','tokenType','expiresAt','userId','name','roles');",
+                  "  pm.collectionVariables.set('bearerToken', b.token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{username}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/login",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "login" ]
+            },
+            "description": "Exchanges username/password for a 10-minute HS256 JWT and stores it in the bearerToken collection variable, so every subsequent request uses the fresh token.\n\nThe dealer_member_id claim is only minted when app_user.anchor_member_scope resolves to a dimension_member at level LVL-DOM-DEAL, which is why this seed user can only act on D-DLR-SHARMA.\n\n401: ERR_INVALID_CREDENTIALS (unknown user, wrong password, or inactive user — all indistinguishable)."
+          }
+        },
+        {
+          "name": "Get the signed-in dealer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has dealer scope', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.have.all.keys('userId','displayName','dealerMemberId','dealerCode','dealerName','roles');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{bearerToken}}", "type": "string" } ] },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/me",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "users", "me" ]
+            },
+            "description": "Current user and dealer scope. This is the only business endpoint that does not call authorize(), so any authenticated user can read their own profile."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Dealer indent",
+      "item": [
+        {
+          "name": "Load the dealer workbook header and totals",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Summary shape', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('cycleId','cycleLabel','dealer','status','closesAt','lines','totals','permissions','taskId','version');",
+                  "  pm.expect(b.status).to.be.oneOf(['DRAFT','SUBMITTED','LOCKED','CLOSED']);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{bearerToken}}", "type": "string" } ] },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/dealers/{{dealerId}}/cycles/{{cycleId}}/summary",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "dealers", "{{dealerId}}", "cycles", "{{cycleId}}", "summary" ]
+            },
+            "description": "Returns the cycle status, edit window, visible line count, and month totals shown by the workbook shell.\n\npermissions.canEdit / canAddFert / canSubmit all mirror the same server-side writable flag (run OPEN and task OPEN and now <= cutoff end-of-day Asia/Kolkata)."
+          }
+        },
+        {
+          "name": "List dealer indent rows",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Paginated items', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('page','size','totalElements','totalPages','items');",
+                  "  pm.expect(b.items).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{bearerToken}}", "type": "string" } ] },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/dealers/{{dealerId}}/cycles/{{cycleId}}/indent-lines?page=0&size=50&sort=vehicleDescription,asc&includeReference=true&collapsedGroups=pipeline",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "dealers", "{{dealerId}}", "cycles", "{{cycleId}}", "indent-lines" ],
+              "query": [
+                { "key": "page", "value": "0", "description": "Zero-based page index (min 0)." },
+                { "key": "size", "value": "50", "description": "Page size (1-500)." },
+                { "key": "sort", "value": "vehicleDescription,asc", "description": "Stable sort in the form field,direction." },
+                { "key": "search", "value": "", "description": "Search by FERT code, vehicle description or member id. Filters the dealer's EXISTING lines only — it cannot discover addable products, use /fert-options for that.", "disabled": true },
+                { "key": "includeReference", "value": "true", "description": "Include prior-cycle values and weekly was-values (default true)." },
+                { "key": "collapsedGroups", "value": "pipeline", "description": "Optional collapsed table groups; only 'pipeline' is supported." }
+              ]
+            },
+            "description": "Returns the editable planning grid, references, stock, and pipeline values. With the seeded RUN-AUG-DOM cycle the horizon is 2026-M08-PW1..PW4 plus 2026-M09 and 2026-M10.\n\nPaging is performed in memory after loading every line — 400 ERR_BAD_PAGING if page < 0 or size outside 1-500."
+          }
+        },
+        {
+          "name": "",
+          "event": [
+
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Fert options shape', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('cycleId','canAddFert','totalElements','items');",
+                  "  pm.expect(b.canAddFert).to.be.a('boolean');",
+                  "  pm.expect(b.items).to.be.an('array');",
+                  "});",
+                  "pm.test('Every option is an active FERT member', () => {",
+                  "  const b = pm.response.json();",
+                  "  b.items.forEach(o => {",
+                  "    pm.expect(o).to.have.all.keys('productMemberId','product','canAdd');",
+                  "    pm.expect(o.product.fertCode).to.be.a('string');",
+                  "  });",
+                  "});",
+                  "pm.test('Capture an addable product for the POST request', () => {",
+                  "  const b = pm.response.json();",
+                  "  const addable = b.items.filter(o => o.canAdd);",
+                  "  pm.test('at least one addable FERT', () => pm.expect(addable.length).to.be.above(0));",
+                  "  if (addable.length) {",
+                  "    pm.collectionVariables.set('productMemberId', addable[0].productMemberId);",
+                  "    pm.collectionVariables.set('lineId', 'line-' + addable[0].product.fertCode);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{bearerToken}}", "type": "string" } ] },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/dealers/{{dealerId}}/cycles/{{cycleId}}/indent-lines/fert-options",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "dealers", "{{dealerId}}", "cycles", "{{cycleId}}", "indent-lines", "fert-options" ],
+              "query": [
+                { "key": "search", "value": "", "description": "Filter by FERT code, vehicle description or member id (contains).", "disabled": true }
+              ]
+            },
+            "description": "Catalog of active FERT products (dimension PRODUCT / level LVL-FERT) annotated with whether this dealer can still add each one. Use this to populate the Add FERT picker — there is no other endpoint that discovers addable products.\n\nPer-item canAdd = true means no ACTIVE planning_combination exists for this dealer yet. Products already sitting at PROPOSED or RETIRED are reported as addable because POST reactivates them rather than erroring.\n\nTop-level canAddFert is the cycle-level writable flag; when it is false the POST will return 409 even for items with canAdd = true.\n\nThe test script stores the first addable productMemberId in the productMemberId collection variable so the Add FERT request works unchanged. Run it before that request."
+          }
+        },
+        {
+          "name": "Add a FERT line to the dealer indent",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('idempotencyKey', pm.variables.replaceIn('{{uuid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Returns indent line', () => pm.expect(pm.response.json()).to.have.property('lineId'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{bearerToken}}", "type": "string" } ] },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}", "description": "Unique key for this consequential command (uuid). Replaying the same key returns the original response instead of creating a second line." }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"productMemberId\": \"{{productMemberId}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/dealers/{{dealerId}}/cycles/{{cycleId}}/indent-lines",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "dealers", "{{dealerId}}", "cycles", "{{cycleId}}", "indent-lines" ]
+            },
+            "description": "Adds an active product/dealer planning combination so the product appears as a grid line. It does NOT create any indent values — the row starts blank and every cell reads null until you save one, which is why /submit-preview then reports a LINES_WITHOUT_ENTRY warning. Enter quantities with 'Save one indent cell' or 'Save multiple indent cells'.\n\nRun 'List addable FERT options' first to populate {{productMemberId}}.\n\nNote the body takes the dimension member id (P-FERT-BUS1), not the product code (STARBUS-U) — the reverse of the line-<code> form used everywhere else.\n\n422: ERR_NOT_A_FERT (member is not level LVL-FERT) or ERR_PRODUCT_INACTIVE.\n409: ERR_LINE_EXISTS (an ACTIVE combination already exists), ERR_CYCLE_CLOSED, ERR_TASK_SUBMITTED, ERR_TASK_LOCKED, ERR_WINDOW_CLOSED.\n404: ERR_PRODUCT_NOT_FOUND, ERR_DEALER_NOT_FOUND, ERR_CYCLE_NOT_FOUND, ERR_TASK_NOT_FOUND."
+          }
+        },
+        {
+          "name": "Save one indent cell",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 or 409', () => pm.expect([200,409]).to.include(pm.response.code));",
+                  "pm.test('Cell shape', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('factId','measure','periodId','productMemberId','orgMemberId','value','version','updatedAt');",
+                  "  pm.expect(b.measure).to.eql('DomDealerIndent');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{bearerToken}}", "type": "string" } ] },
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"value\": 5,\n  \"expectedVersion\": {{expectedVersion}}\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/dealers/{{dealerId}}/cycles/{{cycleId}}/indent-lines/{{lineId}}/cells/{{periodId}}",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "dealers", "{{dealerId}}", "cycles", "{{cycleId}}", "indent-lines", "{{lineId}}", "cells", "{{periodId}}" ]
+            },
+            "description": "Upserts one DomDealerIndent fact. The product is taken from lineId and the period from the URL — the body carries only value and expectedVersion.\n\nexpectedVersion must be 0 when the cell does not exist yet, and must equal the current version when it does. On success read the new version from the response and send it back next time.\n\n422: ERR_PERIOD_NOT_IN_CYCLE (period outside the cycle horizon).\n409: ERR_VERSION_CONFLICT, ERR_CELL_LOCKED, ERR_CYCLE_CLOSED, ERR_TASK_SUBMITTED, ERR_TASK_LOCKED, ERR_WINDOW_CLOSED."
+          }
+        },
+        {
+          "name": "Save multiple indent cells",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 or 207', () => pm.expect([200,207]).to.include(pm.response.code));",
+                  "pm.test('Has saved and rejected arrays', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('saved','rejected');",
+                  "  if (b.rejected.length) {",
+                  "    pm.test('207 returned because at least one cell was rejected', () => pm.expect(pm.response.code).to.eql(207));",
+                  "    b.rejected.forEach(r => console.log('rejected', r.lineId, r.periodId, r.error.errorCode, '-', r.error.message));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{bearerToken}}", "type": "string" } ] },
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cells\": [\n    {\n      \"lineId\": \"{{lineId}}\",\n      \"periodId\": \"2026-M08-PW2\",\n      \"value\": 4,\n      \"expectedVersion\": 0\n    },\n    {\n      \"lineId\": \"{{lineId}}\",\n      \"periodId\": \"2026-M08-PW3\",\n      \"value\": 3,\n      \"expectedVersion\": 0\n    }\n  ]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/dealers/{{dealerId}}/cycles/{{cycleId}}/indent-lines/batch",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "dealers", "{{dealerId}}", "cycles", "{{cycleId}}", "indent-lines", "batch" ]
+            },
+            "description": "Saves edited workbook cells as one command. Each cell is validated independently against a snapshot taken at the start of the request, so one bad cell does not fail the batch.\n\nVersions are checked against that snapshot rather than the live row; a concurrent writer is still caught by the JPA @Version column and surfaces as 409 ERR_OPTIMISTIC_LOCK for the whole request.\n\n200: all cells saved.\n207: some cells were rejected; inspect each item in rejected[] for its errorCode and message."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Submission",
+      "item": [
+        {
+          "name": "Preview dealer submission",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Preview shape', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('status','lines','totals','warnings','recipient','reopenUntil','taskId','version');",
+                  "  pm.expect(b.status).to.be.oneOf(['READY','HAS_WARNINGS','BLOCKED']);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{bearerToken}}", "type": "string" } ] },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/dealers/{{dealerId}}/cycles/{{cycleId}}/submit-preview",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "dealers", "{{dealerId}}", "cycles", "{{cycleId}}", "submit-preview" ]
+            },
+            "description": "Returns totals, blank-line warnings, and the recipient/reopen details shown in Review & submit.\n\nstatus is BLOCKED when the run is closed, the task is not OPEN, or the window has passed. taskId and version here are what the submit request expects."
+          }
+        },
+        {
+          "name": "Submit the dealer indent",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set('idempotencyKey', pm.variables.replaceIn('{{uuid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 or 409', () => pm.expect([200,409]).to.include(pm.response.code));",
+                  "pm.test('Submitted result', () => {",
+                  "  if (pm.response.code === 200) {",
+                  "    const b = pm.response.json();",
+                  "    pm.expect(b).to.include.keys('taskId','status','submittedAt','recipient','reopenUntil');",
+                  "    pm.expect(b.status).to.eql('SUBMITTED');",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{bearerToken}}", "type": "string" } ] },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}", "description": "Unique key for this consequential command (uuid). Replaying the same key returns the original result instead of erroring with ERR_ALREADY_SUBMITTED." }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"taskId\": \"{{taskId}}\",\n  \"expectedVersion\": {{expectedVersion}}\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/dealers/{{dealerId}}/cycles/{{cycleId}}/submit",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "dealers", "{{dealerId}}", "cycles", "{{cycleId}}", "submit" ]
+            },
+            "description": "Flips the dealer workflow task to SUBMITTED and stamps submitted_at with today's date in Asia/Kolkata. The command is idempotent.\n\nThis does not close the cycle and does not notify the Cluster Sales Manager — the downstream CSM step is a separate task with no endpoints yet.\n\n409: ERR_TASK_MISMATCH, ERR_VERSION_CONFLICT, ERR_ALREADY_SUBMITTED, ERR_CYCLE_CLOSED, ERR_TASK_LOCKED, ERR_WINDOW_CLOSED."
+          }
+        }
+      ]
+    },
+    {
+      "name": "ASM / CSM",
+      "item": [
+        {
+          "name": "Log in as ASM/CSM",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Stores the ASM/CSM bearer token', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.roles).to.include('CSM');",
+                  "  pm.collectionVariables.set('asmBearerToken', body.token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [ { "key": "Content-Type", "value": "application/json" } ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{asmUsername}}\",\n  \"password\": \"{{asmPassword}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/login",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "login" ]
+            },
+            "description": "Authenticates the seeded CSM user and stores a separate ASM bearer token, leaving the dealer token unchanged."
+          }
+        },
+        {
+          "name": "Get ASM profile",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Profile includes assigned cluster and vertical', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.include.keys('userId','displayName','role','cluster','verticals');",
+                  "  pm.expect(body.verticals).to.include(pm.collectionVariables.get('asmVertical'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{asmBearerToken}}", "type": "string" } ] },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "me" ]
+            },
+            "description": "Returns the signed-in ASM/CSM user's server-assigned cluster and vertical."
+          }
+        },
+        {
+          "name": "Get current ASM cycle",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Stores the current cycle', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.include.keys('cycleId','periods','state','tolerancePct');",
+                  "  pm.collectionVariables.set('asmCycleId', body.cycleId);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{asmBearerToken}}", "type": "string" } ] },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cycles/current",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "cycles", "current" ]
+            },
+            "description": "Finds the current cycle with an assigned CSM cluster task and stores its cycle id for the following requests."
+          }
+        },
+        {
+          "name": "List ASM lines",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Lines are scoped and paginated', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.include.keys('cycleId','clusterId','vertical','canEdit','page','pageSize','total','lines');",
+                  "  pm.expect(body.vertical).to.eql(pm.collectionVariables.get('asmVertical'));",
+                  "  pm.expect(body.lines).to.be.an('array');",
+                  "  pm.expect(body.lines).not.to.be.empty;",
+                  "  pm.collectionVariables.set('asmFertCode', body.lines[0].fertCode);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{asmBearerToken}}", "type": "string" } ] },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/asm/cycles/{{asmCycleId}}/lines?vertical={{asmVertical}}&page=1&pageSize=50",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "asm", "cycles", "{{asmCycleId}}", "lines" ],
+              "query": [
+                { "key": "vertical", "value": "{{asmVertical}}", "description": "Must match the vertical assigned to this ASM/CSM user." },
+                { "key": "page", "value": "1", "description": "One-based page number." },
+                { "key": "pageSize", "value": "50", "description": "Page size from 1 to 500." }
+              ]
+            },
+            "description": "Lists the FERT lines visible to the assigned cluster and vertical. Optional filters include q, subVertical, fert, segment, mpg, tonnage, fuel, cabin, status, dealer, and dealerMatch."
+          }
+        },
+        {
+          "name": "Get one ASM line and ETag",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Stores the line ETag for writes', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.include.keys('fertCode','periods','submittedGrand','currentGrand','version','reasonRequired','open');",
+                  "  const etag = pm.response.headers.get('ETag');",
+                  "  pm.expect(etag).to.be.a('string');",
+                  "  pm.collectionVariables.set('asmEtag', etag);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{asmBearerToken}}", "type": "string" } ] },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/asm/cycles/{{asmCycleId}}/lines/{{asmFertCode}}",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "asm", "cycles", "{{asmCycleId}}", "lines", "{{asmFertCode}}" ]
+            },
+            "description": "Reads one authorized FERT line and saves its ETag. Run this request before an override or clear to supply If-Match."
+          }
+        },
+        {
+          "name": "Set ASM override",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Stores the next ETag', () => {",
+                  "  const etag = pm.response.headers.get('ETag');",
+                  "  pm.expect(etag).to.be.a('string');",
+                  "  pm.collectionVariables.set('asmEtag', etag);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{asmBearerToken}}", "type": "string" } ] },
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "If-Match", "value": "{{asmEtag}}", "description": "ETag returned by 'Get one ASM line and ETag' or the previous write." }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"values\": {\n    \"{{asmPeriod}}\": {{asmValue}}\n  },\n  \"reason\": \"Postman ASM override\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/asm/cycles/{{asmCycleId}}/lines/{{asmFertCode}}/override",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "asm", "cycles", "{{asmCycleId}}", "lines", "{{asmFertCode}}", "override" ]
+            },
+            "description": "Sets a whole-unit override and a reason. Run 'Get one ASM line and ETag' first; the response ETag is saved for clearing the override."
+          }
+        },
+        {
+          "name": "Clear ASM override",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Stores the next ETag', () => {",
+                  "  const etag = pm.response.headers.get('ETag');",
+                  "  pm.expect(etag).to.be.a('string');",
+                  "  pm.collectionVariables.set('asmEtag', etag);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{asmBearerToken}}", "type": "string" } ] },
+            "method": "DELETE",
+            "header": [
+              { "key": "If-Match", "value": "{{asmEtag}}", "description": "ETag returned by the latest line read/write." }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/asm/cycles/{{asmCycleId}}/lines/{{asmFertCode}}/override",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "asm", "cycles", "{{asmCycleId}}", "lines", "{{asmFertCode}}", "override" ]
+            },
+            "description": "Removes the ASM value so the displayed value returns to the submitted dealer aggregate. Run after setting an override and use its latest ETag."
+          }
+        },
+        {
+          "name": "Get ASM summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Summary shape', () => pm.expect(pm.response.json()).to.include.keys('cycleId','clusterId','vertical','status','closesAt','totalDealers','submittedDealers','lineCount','openLines'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{asmBearerToken}}", "type": "string" } ] },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/asm/cycles/{{asmCycleId}}/summary",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "asm", "cycles", "{{asmCycleId}}", "summary" ]
+            },
+            "description": "Returns dealer submission counts, visible line count, open-line count, and CSM task status for this assigned scope."
+          }
+        },
+        {
+          "name": "Submit ASM task",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Task is submitted', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.include.keys('taskId','status','submittedAt','closesAt','openLines');",
+                  "  pm.expect(body.status).to.eql('SUBMITTED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{asmBearerToken}}", "type": "string" } ] },
+            "method": "POST",
+            "header": [ { "key": "Content-Type", "value": "application/json" } ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vertical\": \"{{asmVertical}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/asm/cycles/{{asmCycleId}}/submit",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "asm", "cycles", "{{asmCycleId}}", "submit" ]
+            },
+            "description": "Submits the assigned cluster task after every open exception line has a reason. Clear the test override before running this request if you are following the collection in order."
+          }
+        },
+        {
+          "name": "Reopen ASM task",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Task is reopened', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.include.keys('taskId','status','submittedAt','closesAt','openLines');",
+                  "  pm.expect(body.status).to.eql('IN_PROGRESS');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{asmBearerToken}}", "type": "string" } ] },
+            "method": "POST",
+            "header": [ { "key": "Content-Type", "value": "application/json" } ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vertical\": \"{{asmVertical}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/asm/cycles/{{asmCycleId}}/reopen",
+              "host": [ "{{baseUrl}}" ],
+              "path": [ "asm", "cycles", "{{asmCycleId}}", "reopen" ]
+            },
+            "description": "Reopens the submitted CSM task before its cutoff."
+          }
+        }
+      ]
+    }
+  ]
+}
