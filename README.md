@@ -100,7 +100,7 @@ require `Authorization: Bearer <jwt>`.
 ```bash
 curl -X POST http://localhost:8080/login \
   -H "Content-Type: application/json" \
-  -d '{"username": "U-D-GG", "password": "Demo@222"}'
+  -d '{"username": "U-D-SHARMA", "password": "Demo@222"}'
 ```
 
 Response `200`:
@@ -110,8 +110,8 @@ Response `200`:
   "token": "<hs256 jwt>",
   "tokenType": "Bearer",
   "expiresAt": "2026-10-13T12:34:56Z",
-  "userId": "U-D-GG",
-  "name": "G. Gupta",
+  "userId": "U-D-SHARMA",
+  "name": "Sharma Dealer User",
   "roles": ["DEALER"]
 }
 ```
@@ -120,20 +120,19 @@ Response `200`:
   username or password always returns the same `401 ERR_INVALID_CREDENTIALS`.
 - Tokens live **10 minutes** (`app.auth.token-ttl-minutes`, backend-only —
   the TTL cannot be changed per request).
-- Demo users seeded by `db/auth-seed.sql` (demo only — replace before production):
+- Demo accounts created by `db/seed-workflow.sql` have passwords backfilled
+  by `db/auth-seed.sql` (demo only — replace before production):
 
-  | Username | Password | | Username | Password |
-  |---|---|---|---|---|
-  | `U-D05` | `Demo@123` | | `U-ADM` | `Demo@111` |
-  | `U-CNA` | `Demo@456` | | `U-D-GG` | `Demo@222` |
-  | `U-CWA` | `Demo@654` | | `U-D-DL` | `Demo@333` |
-  | `U-CSA` | `Demo@789` | | `U-D-PN` | `Demo@444` |
-  | `U-RN`  | `Demo@987` | | `U-CSM-N` | `Demo@555` |
-  | `U-RW`  | `Demo@321` | | `U-CCSM` | `Demo@666` |
-  | `U-RS`  | `Demo@159` | | `U-VH-LMD` | `Demo@777` |
-  | `U-VH`  | `Demo@753` | | | |
-  | `U-ISO` | `Demo@357` | | | |
-  | `U-PPC` | `Demo@951` | | | |
+  | Username | Password |
+  |---|---|
+  | `U-D-SHARMA` | `Demo@222` |
+  | `U-D-KHANNA` | `Demo@333` |
+  | `U-D-PUNE` | `Demo@444` |
+  | `U-C-CSMN` | `Demo@555` |
+  | `U-ADM` | `Demo@111` |
+
+  The seed only sets a password when the account's `password_hash` is `NULL`;
+  it does not overwrite an existing password in an existing database.
 
 - `jwt-token.ps1` still works for out-of-band tokens with any TTL.
 
